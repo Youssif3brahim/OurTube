@@ -3,12 +3,16 @@
   "private": true,
   "version": "0.1.0",
   "description": "Clean, fast desktop downloader for videos, audio, playlists, and AI-ready transcripts.",
+  "author": "Youssif Ebrahim",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "server": "node server/index.mjs",
+    "start": "node server/index.mjs",
+    "web": "npm run build && node server/index.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -16,6 +20,8 @@
     "@tauri-apps/plugin-clipboard-manager": "^2.2.2",
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-opener": "^2.2.6",
+    "express": "^4.21.2",
+    "ffmpeg-static": "^5.2.0",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

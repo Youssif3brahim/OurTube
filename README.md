@@ -1,6 +1,8 @@
 # OurTube
 
-Clean, fast desktop downloader for videos, audio, playlists, and AI-ready transcripts from YouTube, Spotify (matched via YouTube Music), and any `yt-dlp`-supported platform.
+Clean, fast desktop & web downloader for videos, audio, playlists, and AI-ready transcripts from YouTube, Spotify (matched via YouTube Music), and any `yt-dlp`-supported platform.
+
+**Developer:** Youssif Ebrahim
 
 ## Architecture
 
@@ -38,8 +40,17 @@ npm run tauri dev
 npm run tauri build
 ```
 
+## Vercel Deployment
+
+OurTube is configured for one-click static frontend deployment on Vercel via `vercel.json`:
+
+- Running `npm run build` outputs the production static SPA bundle to `dist/`, which Vercel serves directly with SPA routing and security headers configured in `vercel.json`.
+- **Static Preview vs. Real Downloads:** Vercel hosts the static frontend UI (running in **demo/preview mode** out of the box when no backend is connected). Real `yt-dlp` / `ffmpeg` media resolution and downloading require either:
+  - Running the local Node server on your machine via `Start-OurTube.bat` or `npm start`, **or**
+  - Self-hosting `server/` on a Node-capable host (with `yt-dlp` and `ffmpeg`) and setting `VITE_API_BASE_URL` in your Vercel project's **Environment Variables** to point to your backend URL.
+
 ## License & Legal
 
-Licensed under the [MIT License](LICENSE). Users are solely responsible for respecting copyright and platform terms of service. DRM-protected services (Netflix, Shahid, Disney+) are explicitly out of scope; Spotify links are matched on YouTube Music using Spotify metadata only.
+Copyright (c) 2026 Youssif Ebrahim. Licensed under the [MIT License](LICENSE). Users are solely responsible for respecting copyright and platform terms of service. DRM-protected services (Netflix, Shahid, Disney+) are explicitly out of scope; Spotify links are matched on YouTube Music using Spotify metadata only.
 
 Third-party tools: `yt-dlp` (The Unlicense), `FFmpeg` (LGPL v2.1+), `whisper.cpp` (MIT).

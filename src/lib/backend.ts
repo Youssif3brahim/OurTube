@@ -1,5 +1,3 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AppSettings,
   DownloadOptions,
@@ -24,8 +22,69 @@ import {
 } from './mockEngine';
 import { formatSizeMb } from './formatters';
 
+const rawApiBase =
+  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+    ?.VITE_API_BASE_URL ?? '';
+const API_BASE_URL = rawApiBase.trim().replace(/\/+$/, '');
+
+function apiUrl(endpoint: string): string {
+  return `${API_BASE_URL}${endpoint}`;
+}
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<T>(cmd, args);
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+let webApiAvailable: boolean | null = null;
+
+export async function detectWebApi(): Promise<boolean> {
+  if (isTauriRuntime()) return false;
+  if (webApiAvailable !== null) return webApiAvailable;
+  try {
+    const res = await fetch(apiUrl('/api/health'), { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as { ok?: boolean };
+      webApiAvailable = Boolean(data.ok);
+      return webApiAvailable;
+    }
+  } catch {
+    // Not running behind the Express server
+  }
+  webApiAvailable = false;
+  return false;
+}
+
+export function isWebApiActive(): boolean {
+  return webApiAvailable === true;
+}
+
+async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { error: text };
+  }
+  if (!res.ok) {
+    const rawErr =
+      data && typeof data === 'object' && 'error' in data
+        ? (data as { error: unknown }).error
+        : '';
+    const errMsg = rawErr ? String(rawErr) : `HTTP ${res.status}`;
+    throw new Error(errMsg);
+  }
+  return data as T;
 }
 
 const STORAGE_KEYS = {
@@ -55,24 +114,27 @@ function writeStorage<T>(key: string, value: T): void {
 
 export async function loadSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<AppSettings>('get_settings');
-    } catch {
-      // Fallback if backend command not yet initialized
-    }
+    return await tauriInvoke<AppSettings>('get_settings');
+  }
+  if (await detectWebApi()) {
+    return await apiJson<AppSettings>(apiUrl('/api/settings'));
   }
   return { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
 }
 
 export async function persistSettings(settings: AppSettings): Promise<void> {
-  writeStorage(STORAGE_KEYS.settings, settings);
   if (isTauriRuntime()) {
-    try {
-      await invoke('save_settings', { settings });
-    } catch {
-      // Keep UI responsive
-    }
+    await tauriInvoke('save_settings', { settings });
+    return;
   }
+  if (await detectWebApi()) {
+    await apiJson(apiUrl('/api/settings'), {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+    return;
+  }
+  writeStorage(STORAGE_KEYS.settings, settings);
 }
 
 export function loadInitialQueue(): QueueItem[] {
@@ -80,6 +142,7 @@ export function loadInitialQueue(): QueueItem[] {
 }
 
 export function saveQueueSnapshot(queue: QueueItem[]): void {
+  if (isTauriRuntime() || isWebApiActive()) return;
   writeStorage(STORAGE_KEYS.queue, queue);
 }
 
@@ -94,6 +157,7 @@ export function loadInitialLibrary(): LibraryEntry[] {
 }
 
 export function saveLibrarySnapshot(entries: LibraryEntry[]): void {
+  if (isTauriRuntime() || isWebApiActive()) return;
   writeStorage(STORAGE_KEYS.library, entries);
 }
 
@@ -102,6 +166,7 @@ export function loadInitialTranscripts(): TranscriptRecord[] {
 }
 
 export function saveTranscriptsSnapshot(records: TranscriptRecord[]): void {
+  if (isTauriRuntime() || isWebApiActive()) return;
   writeStorage(STORAGE_KEYS.transcripts, records);
 }
 
@@ -111,11 +176,13 @@ export async function resolveMediaUrl(url: string): Promise<{
   spotify?: SpotifyCollection;
 }> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke('resolve_url', { url });
-    } catch {
-      // Fall back cleanly if sidecars are absent on dev machine
-    }
+    return await tauriInvoke('resolve_url', { url });
+  }
+  if (await detectWebApi()) {
+    return await apiJson(apiUrl('/api/resolve'), {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
   }
   await new Promise((r) => setTimeout(r, 380));
   return mockResolveUrl(url);
@@ -127,15 +194,17 @@ export async function enqueueCollectionItems(
   options: DownloadOptions,
 ): Promise<QueueItem[]> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<QueueItem[]>('enqueue_items', {
-        collection,
-        items,
-        options,
-      });
-    } catch {
-      // Fall back to local simulation
-    }
+    return await tauriInvoke<QueueItem[]>('enqueue_items', {
+      collection,
+      items,
+      options,
+    });
+  }
+  if (await detectWebApi()) {
+    return await apiJson<QueueItem[]>(apiUrl('/api/queue/items'), {
+      method: 'POST',
+      body: JSON.stringify({ collection, items, options }),
+    });
   }
 
   return items.map((item) => {
@@ -159,10 +228,13 @@ export async function enqueueCollectionItems(
       progress: 0,
       speedMbps: 0,
       etaLabel: '--:--',
-      sizeLabel: isTranscript ? '0.2 MB' : formatSizeMb(isAudio ? item.estimatedSizeMb * 0.08 : item.estimatedSizeMb),
+      sizeLabel: isTranscript
+        ? '0.2 MB'
+        : formatSizeMb(isAudio ? item.estimatedSizeMb * 0.08 : item.estimatedSizeMb),
       retryCount: 0,
       maxRetries: 3,
       sourceUrl: item.url,
+      thumbnailUrl: item.thumbnailUrl,
     };
   });
 }
@@ -173,15 +245,17 @@ export async function enqueueSpotifyTracks(
   audioFormatLabel: string,
 ): Promise<QueueItem[]> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<QueueItem[]>('enqueue_spotify', {
-        spotify,
-        tracks,
-        audioFormat: audioFormatLabel,
-      });
-    } catch {
-      // Fall back to local simulation
-    }
+    return await tauriInvoke<QueueItem[]>('enqueue_spotify', {
+      spotify,
+      tracks,
+      audioFormat: audioFormatLabel,
+    });
+  }
+  if (await detectWebApi()) {
+    return await apiJson<QueueItem[]>(apiUrl('/api/queue/spotify'), {
+      method: 'POST',
+      body: JSON.stringify({ spotify, tracks, audioFormat: audioFormatLabel }),
+    });
   }
 
   return tracks
@@ -206,22 +280,23 @@ export async function enqueueSpotifyTracks(
 
 export async function checkSidecars(): Promise<SidecarStatus> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<SidecarStatus>('check_sidecars');
-    } catch {
-      // Fallback
-    }
+    return await tauriInvoke<SidecarStatus>('check_sidecars');
+  }
+  if (await detectWebApi()) {
+    return await apiJson<SidecarStatus>(apiUrl('/api/sidecars'));
   }
   return INITIAL_SIDECARS;
 }
 
 export async function updateYtdlpEngine(): Promise<string> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<string>('update_ytdlp');
-    } catch {
-      // Fallback
-    }
+    return await tauriInvoke<string>('update_ytdlp');
+  }
+  if (await detectWebApi()) {
+    const res = await apiJson<{ version: string }>(apiUrl('/api/sidecars/update'), {
+      method: 'POST',
+    });
+    return res.version;
   }
   await new Promise((r) => setTimeout(r, 750));
   return '2026.12.11';
@@ -229,11 +304,13 @@ export async function updateYtdlpEngine(): Promise<string> {
 
 export async function redownloadYtdlpEngine(): Promise<string> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<string>('redownload_ytdlp');
-    } catch {
-      // Fallback
-    }
+    return await tauriInvoke<string>('redownload_ytdlp');
+  }
+  if (await detectWebApi()) {
+    const res = await apiJson<{ version: string }>(apiUrl('/api/sidecars/redownload'), {
+      method: 'POST',
+    });
+    return res.version;
   }
   await new Promise((r) => setTimeout(r, 900));
   return '2026.12.11';
@@ -246,11 +323,7 @@ export async function runLocalWhisper(
   language: WhisperLanguage,
 ): Promise<TranscriptRecord> {
   if (isTauriRuntime()) {
-    try {
-      return await invoke<TranscriptRecord>('run_whisper', { title, url, model, language });
-    } catch {
-      // Fallback
-    }
+    return await tauriInvoke<TranscriptRecord>('run_whisper', { title, url, model, language });
   }
   await new Promise((r) => setTimeout(r, 1100));
   const langName =
@@ -300,15 +373,22 @@ export async function pickDownloadFolder(current: string): Promise<string | null
   return null;
 }
 
-export async function openPathInOs(path: string): Promise<boolean> {
+export async function openPathInOs(targetPath: string): Promise<boolean> {
   if (isTauriRuntime()) {
     try {
       const { openPath } = await import('@tauri-apps/plugin-opener');
-      await openPath(path);
+      await openPath(targetPath);
       return true;
     } catch {
       return false;
     }
+  }
+  if (await detectWebApi()) {
+    await apiJson(apiUrl('/api/open-path'), {
+      method: 'POST',
+      body: JSON.stringify({ path: targetPath }),
+    });
+    return true;
   }
   return false;
 }
@@ -323,90 +403,129 @@ export type QueueActionKind =
   | 'clear_completed';
 
 export async function fetchQueue(): Promise<QueueItem[] | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    return await invoke<QueueItem[]>('get_queue');
-  } catch {
-    return null;
+  if (isTauriRuntime()) {
+    return await tauriInvoke<QueueItem[]>('get_queue');
   }
+  if (await detectWebApi()) {
+    return await apiJson<QueueItem[]>(apiUrl('/api/queue'));
+  }
+  return null;
 }
 
 export async function dispatchQueueAction(
   action: QueueActionKind,
   id?: string,
 ): Promise<QueueItem[] | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    return await invoke<QueueItem[]>('queue_action', { action, id: id ?? null });
-  } catch {
-    return null;
+  if (isTauriRuntime()) {
+    return await tauriInvoke<QueueItem[]>('queue_action', { action, id: id ?? null });
   }
+  if (await detectWebApi()) {
+    return await apiJson<QueueItem[]>(apiUrl('/api/queue/action'), {
+      method: 'POST',
+      body: JSON.stringify({ action, id: id ?? null }),
+    });
+  }
+  return null;
 }
 
 export async function fetchLibrary(): Promise<LibraryEntry[] | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    return await invoke<LibraryEntry[]>('get_library');
-  } catch {
-    return null;
+  if (isTauriRuntime()) {
+    return await tauriInvoke<LibraryEntry[]>('get_library');
   }
+  if (await detectWebApi()) {
+    return await apiJson<LibraryEntry[]>(apiUrl('/api/library'));
+  }
+  return null;
 }
 
 export async function deleteLibraryEntry(id: string): Promise<void> {
-  if (!isTauriRuntime()) return;
-  try {
-    await invoke('remove_library_entry', { id });
-  } catch {
-    // Keep UI responsive
+  if (isTauriRuntime()) {
+    await tauriInvoke('remove_library_entry', { id });
+    return;
+  }
+  if (await detectWebApi()) {
+    await apiJson(apiUrl(`/api/library/${encodeURIComponent(id)}`), { method: 'DELETE' });
   }
 }
 
 export async function fetchTranscripts(): Promise<TranscriptRecord[] | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    return await invoke<TranscriptRecord[]>('get_transcripts');
-  } catch {
-    return null;
+  if (isTauriRuntime()) {
+    return await tauriInvoke<TranscriptRecord[]>('get_transcripts');
   }
+  if (await detectWebApi()) {
+    return await apiJson<TranscriptRecord[]>(apiUrl('/api/transcripts'));
+  }
+  return null;
 }
 
 export async function fetchTranscriptFromUrl(
   url: string,
   title: string,
 ): Promise<TranscriptRecord | null> {
-  if (!isTauriRuntime()) return null;
-  try {
-    return await invoke<TranscriptRecord>('fetch_transcript', { url, title });
-  } catch {
-    return null;
+  if (isTauriRuntime()) {
+    return await tauriInvoke<TranscriptRecord>('fetch_transcript', { url, title });
   }
+  if (await detectWebApi()) {
+    return await apiJson<TranscriptRecord>(apiUrl('/api/transcripts/fetch'), {
+      method: 'POST',
+      body: JSON.stringify({ url, title }),
+    });
+  }
+  return null;
 }
 
-export async function subscribeTauriEvents(handlers: {
+export async function subscribeBackendEvents(handlers: {
   onQueueUpdated: (items: QueueItem[]) => void;
   onLibraryUpdated: (entries: LibraryEntry[]) => void;
   onClipboardLink: (url: string) => void;
 }): Promise<() => void> {
-  if (!isTauriRuntime()) return () => {};
-  const unlisteners: UnlistenFn[] = [];
-  try {
-    unlisteners.push(
-      await listen<QueueItem[]>('queue:updated', (e) => handlers.onQueueUpdated(e.payload)),
-    );
-    unlisteners.push(
-      await listen<LibraryEntry[]>('library:updated', (e) =>
-        handlers.onLibraryUpdated(e.payload),
-      ),
-    );
-    unlisteners.push(
-      await listen<string>('clipboard:link', (e) => handlers.onClipboardLink(e.payload)),
-    );
-  } catch {
-    // Ignore outside Tauri
-  }
-  return () => {
-    for (const unlisten of unlisteners) {
-      unlisten();
+  if (isTauriRuntime()) {
+    const unlisteners: Array<() => void> = [];
+    try {
+      const { listen } = await import('@tauri-apps/api/event');
+      unlisteners.push(
+        await listen<QueueItem[]>('queue:updated', (e) => handlers.onQueueUpdated(e.payload)),
+      );
+      unlisteners.push(
+        await listen<LibraryEntry[]>('library:updated', (e) =>
+          handlers.onLibraryUpdated(e.payload),
+        ),
+      );
+      unlisteners.push(
+        await listen<string>('clipboard:link', (e) => handlers.onClipboardLink(e.payload)),
+      );
+    } catch {
+      // Ignore
     }
-  };
+    return () => {
+      for (const u of unlisteners) u();
+    };
+  }
+
+  if (await detectWebApi()) {
+    const es = new EventSource(apiUrl('/api/events'));
+    const onQ = (ev: MessageEvent) => {
+      try {
+        handlers.onQueueUpdated(JSON.parse(ev.data) as QueueItem[]);
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    };
+    const onL = (ev: MessageEvent) => {
+      try {
+        handlers.onLibraryUpdated(JSON.parse(ev.data) as LibraryEntry[]);
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    };
+    es.addEventListener('queue:updated', onQ);
+    es.addEventListener('library:updated', onL);
+    return () => {
+      es.removeEventListener('queue:updated', onQ);
+      es.removeEventListener('library:updated', onL);
+      es.close();
+    };
+  }
+
+  return () => {};
 }

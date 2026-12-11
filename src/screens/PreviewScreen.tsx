@@ -321,6 +321,7 @@ export function PreviewScreen({
                 kind={mode === 'audio' ? 'audio' : mode === 'transcript' ? 'transcript' : 'video'}
                 unavailable={!item.available}
                 durationLabel={item.durationLabel}
+                thumbnailUrl={item.thumbnailUrl}
               />
 
               <div className="row-main">

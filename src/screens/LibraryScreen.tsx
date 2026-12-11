@@ -119,7 +119,7 @@ export function LibraryScreen({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {filtered.map((entry) => (
             <div key={entry.id} className="card card-interactive media-row">
-              <MediaThumb kind={entry.mediaKind} />
+              <MediaThumb kind={entry.mediaKind} thumbnailUrl={entry.thumbnailUrl} />
               <div className="row-main">
                 <div className="row-title">{entry.title}</div>
                 <div className="row-meta">

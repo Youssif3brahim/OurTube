@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { interpolate, translations } from './i18n/translations';
 import {
   deleteLibraryEntry,
+  detectWebApi,
   dispatchQueueAction,
   enqueueCollectionItems,
   enqueueSpotifyTracks,
@@ -10,6 +11,7 @@ import {
   fetchTranscriptFromUrl,
   fetchTranscripts,
   isTauriRuntime,
+  isWebApiActive,
   loadInitialLibrary,
   loadInitialQueue,
   loadInitialTranscripts,
@@ -22,7 +24,7 @@ import {
   saveLibrarySnapshot,
   saveQueueSnapshot,
   saveTranscriptsSnapshot,
-  subscribeTauriEvents,
+  subscribeBackendEvents,
   updateYtdlpEngine,
   type QueueActionKind,
 } from './lib/backend';
@@ -47,14 +49,48 @@ import type {
 } from './types/ourtube';
 import { Sidebar } from './components/Sidebar';
 import { ToastRegion } from './components/ToastRegion';
-import { OnboardingDialog } from './components/OnboardingDialog';
 import { HomeScreen } from './screens/HomeScreen';
-import { PreviewScreen } from './screens/PreviewScreen';
-import { SpotifyReviewScreen } from './screens/SpotifyReviewScreen';
-import { QueueScreen } from './screens/QueueScreen';
-import { LibraryScreen } from './screens/LibraryScreen';
-import { TranscriptScreen } from './screens/TranscriptScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
+
+const OnboardingDialog = lazy(() =>
+  import('./components/OnboardingDialog').then((m) => ({
+    default: m.OnboardingDialog,
+  })),
+);
+const PreviewScreen = lazy(() =>
+  import('./screens/PreviewScreen').then((m) => ({ default: m.PreviewScreen })),
+);
+const SpotifyReviewScreen = lazy(() =>
+  import('./screens/SpotifyReviewScreen').then((m) => ({
+    default: m.SpotifyReviewScreen,
+  })),
+);
+const QueueScreen = lazy(() =>
+  import('./screens/QueueScreen').then((m) => ({ default: m.QueueScreen })),
+);
+const LibraryScreen = lazy(() =>
+  import('./screens/LibraryScreen').then((m) => ({ default: m.LibraryScreen })),
+);
+const TranscriptScreen = lazy(() =>
+  import('./screens/TranscriptScreen').then((m) => ({
+    default: m.TranscriptScreen,
+  })),
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })),
+);
+
+function ScreenLoadingFallback() {
+  return (
+    <div className="screen-container" aria-busy="true">
+      <div className="screen-fallback-header">
+        <div className="screen-fallback-bar screen-fallback-bar--title" />
+        <div className="screen-fallback-bar screen-fallback-bar--subtitle" />
+      </div>
+      <div className="screen-fallback-card" />
+      <div className="screen-fallback-card" />
+    </div>
+  );
+}
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -95,6 +131,8 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   const syncedCompletedIdsRef = useRef<Set<string>>(new Set());
 
+  const [realBackendActive, setRealBackendActive] = useState(false);
+
   const dict = translations[settings.language];
 
   const notify = useCallback((text: string, tone: 'accent' | 'warn' = 'accent') => {
@@ -105,50 +143,60 @@ export function App() {
     }, 3800);
   }, []);
 
-  // Load persisted settings and desktop state on mount
+  // Load persisted settings and real backend state on mount (Tauri or Local Web Server)
   useEffect(() => {
-    loadSettings().then((loaded) => {
-      setSettings(loaded);
-      setPreset(loaded.defaultPreset);
-      setSettingsLoaded(true);
-    });
-
-    if (isTauriRuntime()) {
-      fetchQueue().then((q) => {
-        if (q) setQueue(q);
-      });
-      fetchLibrary().then((lib) => {
-        if (lib) setLibrary(lib);
-      });
-      fetchTranscripts().then((tr) => {
-        if (tr && tr.length > 0) {
-          setTranscripts(tr);
-          setActiveTranscriptId(tr[0].id);
-        }
-      });
-    }
-  }, []);
-
-  // Subscribe to real-time Tauri backend events (queue progress, library, clipboard)
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
     let disposed = false;
     let unlistenAll = () => {};
 
-    subscribeTauriEvents({
-      onQueueUpdated: (items) => {
-        if (!disposed) setQueue(items);
-      },
-      onLibraryUpdated: (entries) => {
-        if (!disposed) setLibrary(entries);
-      },
-      onClipboardLink: (link) => {
-        if (!disposed) setClipboardSuggestion(link);
-      },
-    }).then((unlisten) => {
-      if (disposed) unlisten();
-      else unlistenAll = unlisten;
-    });
+    async function init() {
+      const hasWeb = await detectWebApi();
+      const hasReal = isTauriRuntime() || hasWeb;
+      if (disposed) return;
+
+      setRealBackendActive(hasReal);
+
+      try {
+        const loaded = await loadSettings();
+        if (!disposed) {
+          setSettings(loaded);
+          setPreset(loaded.defaultPreset);
+          setSettingsLoaded(true);
+        }
+      } catch {
+        if (!disposed) setSettingsLoaded(true);
+      }
+
+      if (hasReal) {
+        if (!disposed) setClipboardSuggestion(null);
+        const [q, lib, tr] = await Promise.all([
+          fetchQueue(),
+          fetchLibrary(),
+          fetchTranscripts(),
+        ]);
+        if (!disposed) {
+          if (q) setQueue(q);
+          if (lib) setLibrary(lib);
+          if (tr && tr.length > 0) {
+            setTranscripts(tr);
+            setActiveTranscriptId(tr[0].id);
+          }
+        }
+
+        unlistenAll = await subscribeBackendEvents({
+          onQueueUpdated: (items) => {
+            if (!disposed) setQueue(items);
+          },
+          onLibraryUpdated: (entries) => {
+            if (!disposed) setLibrary(entries);
+          },
+          onClipboardLink: (link) => {
+            if (!disposed) setClipboardSuggestion(link);
+          },
+        });
+      }
+    }
+
+    init();
 
     return () => {
       disposed = true;
@@ -210,9 +258,9 @@ export function App() {
     mainRef.current?.scrollTo({ top: 0 });
   }, [screen]);
 
-  // Simulated background queue progression (browser preview only — Tauri uses real Tokio workers)
+  // Simulated background queue progression (preview-only when no real backend exists)
   useEffect(() => {
-    if (isTauriRuntime()) return;
+    if (realBackendActive || isTauriRuntime() || isWebApiActive()) return;
     const timer = window.setInterval(() => {
       setQueue((prev) => {
         const hasDownloading = prev.some((q) => q.status === 'downloading');
@@ -263,8 +311,9 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [settings.downloadFolder, settings.maxParallelDownloads]);
 
-  // Purely sync newly completed queue items into Library without duplicates
+  // Purely sync newly completed queue items into Library in preview mode
   useEffect(() => {
+    if (realBackendActive || isTauriRuntime() || isWebApiActive()) return;
     const completedToSync = queue.filter(
       (q) => q.status === 'completed' && !syncedCompletedIdsRef.current.has(q.id),
     );
@@ -316,6 +365,8 @@ export function App() {
         }
         setScreen('preview');
       }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'warn');
     } finally {
       setAnalyzing(false);
     }
@@ -333,13 +384,18 @@ export function App() {
 
     if (mode === 'transcript') {
       const first = selectedItems[0];
-      if (isTauriRuntime()) {
-        const fetched = await fetchTranscriptFromUrl(first.url, first.title);
-        if (fetched) {
-          setTranscripts((prev) => [fetched, ...prev]);
-          setActiveTranscriptId(fetched.id);
-          setScreen('transcript');
-          notify(dict.toasts.queuedAdded.replace('{count}', '1'));
+      if (realBackendActive) {
+        try {
+          const fetched = await fetchTranscriptFromUrl(first.url, first.title);
+          if (fetched) {
+            setTranscripts((prev) => [fetched, ...prev]);
+            setActiveTranscriptId(fetched.id);
+            setScreen('transcript');
+            notify(dict.toasts.queuedAdded.replace('{count}', '1'));
+            return;
+          }
+        } catch (err) {
+          notify(err instanceof Error ? err.message : String(err), 'warn');
           return;
         }
       }
@@ -361,21 +417,25 @@ export function App() {
       return;
     }
 
-    const added = await enqueueCollectionItems(resolvedCollection, selectedItems, {
-      preset,
-      mode,
-      quality,
-      videoContainer: settings.videoContainer,
-      audioFormat: settings.audioFormat,
-      subtitleMode,
-      includeTranscript,
-      namingTemplate: settings.namingTemplate,
-      cookiesBrowser: settings.cookiesBrowser,
-    });
+    try {
+      const added = await enqueueCollectionItems(resolvedCollection, selectedItems, {
+        preset,
+        mode,
+        quality,
+        videoContainer: settings.videoContainer,
+        audioFormat: settings.audioFormat,
+        subtitleMode,
+        includeTranscript,
+        namingTemplate: settings.namingTemplate,
+        cookiesBrowser: settings.cookiesBrowser,
+      });
 
-    setQueue((prev) => [...added, ...prev]);
-    setScreen('queue');
-    notify(interpolate(dict.toasts.queuedAdded, { count: added.length }));
+      setQueue((prev) => [...added, ...prev]);
+      setScreen('queue');
+      notify(interpolate(dict.toasts.queuedAdded, { count: added.length }));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'warn');
+    }
   };
 
   const handleUpdateSpotifyTrack = (
@@ -389,14 +449,18 @@ export function App() {
   };
 
   const handleDownloadSpotify = async () => {
-    const added = await enqueueSpotifyTracks(
-      spotifyCollection,
-      spotifyCollection.tracks,
-      settings.audioFormat.replace('_', ' ').toUpperCase(),
-    );
-    setQueue((prev) => [...added, ...prev]);
-    setScreen('queue');
-    notify(interpolate(dict.toasts.queuedAdded, { count: added.length }));
+    try {
+      const added = await enqueueSpotifyTracks(
+        spotifyCollection,
+        spotifyCollection.tracks,
+        settings.audioFormat.replace('_', ' ').toUpperCase(),
+      );
+      setQueue((prev) => [...added, ...prev]);
+      setScreen('queue');
+      notify(interpolate(dict.toasts.queuedAdded, { count: added.length }));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'warn');
+    }
   };
 
   const handleOpenFile = async (path: string, title: string) => {
@@ -432,6 +496,8 @@ export function App() {
       const ver = await updateYtdlpEngine();
       updateSettings({ ytdlpVersion: ver });
       notify(dict.toasts.ytdlpUpdated);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'warn');
     } finally {
       setYtdlpUpdating(false);
     }
@@ -443,13 +509,15 @@ export function App() {
       const ver = await redownloadYtdlpEngine();
       updateSettings({ ytdlpVersion: ver });
       notify(dict.toasts.ytdlpRedownloaded);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'warn');
     } finally {
       setYtdlpUpdating(false);
     }
   };
 
   const handleQueueCommand = async (action: QueueActionKind, id?: string) => {
-    if (isTauriRuntime()) {
+    if (realBackendActive || isTauriRuntime() || isWebApiActive()) {
       const updated = await dispatchQueueAction(action, id);
       if (updated) {
         setQueue(updated);
@@ -561,109 +629,115 @@ export function App() {
           />
         )}
 
-        {screen === 'preview' && resolvedCollection && (
-          <PreviewScreen
-            collection={resolvedCollection}
-            mode={mode}
-            onModeChange={setMode}
-            quality={quality}
-            onQualityChange={setQuality}
-            videoContainer={settings.videoContainer}
-            subtitleMode={subtitleMode}
-            onSubtitleModeChange={setSubtitleMode}
-            includeTranscript={includeTranscript}
-            onIncludeTranscriptChange={setIncludeTranscript}
-            namingTemplate={settings.namingTemplate}
-            onBack={() => setScreen('home')}
-            onDownload={handleDownloadCollection}
-            dict={dict}
-          />
-        )}
+        {screen !== 'home' && (
+          <Suspense fallback={<ScreenLoadingFallback />}>
+            {screen === 'preview' && resolvedCollection && (
+              <PreviewScreen
+                collection={resolvedCollection}
+                mode={mode}
+                onModeChange={setMode}
+                quality={quality}
+                onQualityChange={setQuality}
+                videoContainer={settings.videoContainer}
+                subtitleMode={subtitleMode}
+                onSubtitleModeChange={setSubtitleMode}
+                includeTranscript={includeTranscript}
+                onIncludeTranscriptChange={setIncludeTranscript}
+                namingTemplate={settings.namingTemplate}
+                onBack={() => setScreen('home')}
+                onDownload={handleDownloadCollection}
+                dict={dict}
+              />
+            )}
 
-        {screen === 'spotify' && (
-          <SpotifyReviewScreen
-            collection={spotifyCollection}
-            onUpdateTrack={handleUpdateSpotifyTrack}
-            onBack={() => setScreen('home')}
-            onDownload={handleDownloadSpotify}
-            dict={dict}
-          />
-        )}
+            {screen === 'spotify' && (
+              <SpotifyReviewScreen
+                collection={spotifyCollection}
+                onUpdateTrack={handleUpdateSpotifyTrack}
+                onBack={() => setScreen('home')}
+                onDownload={handleDownloadSpotify}
+                dict={dict}
+              />
+            )}
 
-        {screen === 'queue' && (
-          <QueueScreen
-            items={queue}
-            onPauseItem={(id) => handleQueueCommand('pause', id)}
-            onResumeItem={(id) => handleQueueCommand('resume', id)}
-            onCancelItem={(id) => handleQueueCommand('cancel', id)}
-            onRetryItem={(id) => handleQueueCommand('retry', id)}
-            onPauseAll={() => handleQueueCommand('pause_all')}
-            onResumeAll={() => handleQueueCommand('resume_all')}
-            onClearCompleted={() => handleQueueCommand('clear_completed')}
-            onOpenSettingsCookies={() => setScreen('settings')}
-            onOpenTranscript={handleOpenTranscript}
-            onOpenFile={handleOpenFile}
-            dict={dict}
-          />
-        )}
+            {screen === 'queue' && (
+              <QueueScreen
+                items={queue}
+                onPauseItem={(id) => handleQueueCommand('pause', id)}
+                onResumeItem={(id) => handleQueueCommand('resume', id)}
+                onCancelItem={(id) => handleQueueCommand('cancel', id)}
+                onRetryItem={(id) => handleQueueCommand('retry', id)}
+                onPauseAll={() => handleQueueCommand('pause_all')}
+                onResumeAll={() => handleQueueCommand('resume_all')}
+                onClearCompleted={() => handleQueueCommand('clear_completed')}
+                onOpenSettingsCookies={() => setScreen('settings')}
+                onOpenTranscript={handleOpenTranscript}
+                onOpenFile={handleOpenFile}
+                dict={dict}
+              />
+            )}
 
-        {screen === 'library' && (
-          <LibraryScreen
-            entries={library}
-            onOpenFile={handleOpenFile}
-            onOpenFolder={handleOpenFolder}
-            onOpenTranscript={handleOpenTranscript}
-            onCopyUrl={async (u) => {
-              try {
-                await navigator.clipboard.writeText(u);
-              } catch {
-                // Ignore clipboard denial
-              }
-              notify(dict.toasts.copiedClipboard);
-            }}
-            onRemoveEntry={(id) => {
-              deleteLibraryEntry(id);
-              setLibrary((prev) => prev.filter((e) => e.id !== id));
-            }}
-            dict={dict}
-          />
-        )}
+            {screen === 'library' && (
+              <LibraryScreen
+                entries={library}
+                onOpenFile={handleOpenFile}
+                onOpenFolder={handleOpenFolder}
+                onOpenTranscript={handleOpenTranscript}
+                onCopyUrl={async (u) => {
+                  try {
+                    await navigator.clipboard.writeText(u);
+                  } catch {
+                    // Ignore clipboard denial
+                  }
+                  notify(dict.toasts.copiedClipboard);
+                }}
+                onRemoveEntry={(id) => {
+                  deleteLibraryEntry(id);
+                  setLibrary((prev) => prev.filter((e) => e.id !== id));
+                }}
+                dict={dict}
+              />
+            )}
 
-        {screen === 'transcript' && (
-          <TranscriptScreen
-            records={transcripts}
-            activeTranscriptId={activeTranscriptId}
-            onSelectTranscript={setActiveTranscriptId}
-            defaultWhisperModel={settings.whisperModel}
-            defaultWhisperLang={settings.whisperLanguage}
-            onRunWhisper={handleRunWhisper}
-            onNotify={notify}
-            dict={dict}
-          />
-        )}
+            {screen === 'transcript' && (
+              <TranscriptScreen
+                records={transcripts}
+                activeTranscriptId={activeTranscriptId}
+                onSelectTranscript={setActiveTranscriptId}
+                defaultWhisperModel={settings.whisperModel}
+                defaultWhisperLang={settings.whisperLanguage}
+                onRunWhisper={handleRunWhisper}
+                onNotify={notify}
+                dict={dict}
+              />
+            )}
 
-        {screen === 'settings' && (
-          <SettingsScreen
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            ytdlpUpdating={ytdlpUpdating}
-            onUpdateYtdlp={handleUpdateYtdlp}
-            onRedownloadYtdlp={handleRedownloadYtdlp}
-            onOpenOnboarding={() => setOnboardingOpen(true)}
-            onNotify={notify}
-            dict={dict}
-          />
+            {screen === 'settings' && (
+              <SettingsScreen
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                ytdlpUpdating={ytdlpUpdating}
+                onUpdateYtdlp={handleUpdateYtdlp}
+                onRedownloadYtdlp={handleRedownloadYtdlp}
+                onOpenOnboarding={() => setOnboardingOpen(true)}
+                onNotify={notify}
+                dict={dict}
+              />
+            )}
+          </Suspense>
         )}
       </main>
 
-      {settingsLoaded && (
-        <OnboardingDialog
-          open={onboardingOpen || !settings.onboardingCompleted}
-          onClose={() => setOnboardingOpen(false)}
-          settings={settings}
-          onUpdateSettings={updateSettings}
-          dict={dict}
-        />
+      {settingsLoaded && (onboardingOpen || !settings.onboardingCompleted) && (
+        <Suspense fallback={null}>
+          <OnboardingDialog
+            open={onboardingOpen || !settings.onboardingCompleted}
+            onClose={() => setOnboardingOpen(false)}
+            settings={settings}
+            onUpdateSettings={updateSettings}
+            dict={dict}
+          />
+        </Suspense>
       )}
 
       <ToastRegion

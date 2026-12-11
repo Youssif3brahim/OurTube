@@ -15,6 +15,7 @@ export interface Dictionary {
     langSwitch: string;
     engineReady: string;
     engineUpdating: string;
+    developedBy: string;
   };
   home: {
     heroTitle: string;
@@ -214,6 +215,8 @@ export interface Dictionary {
     onboardingBtn: string;
     aboutTitle: string;
     aboutDesc: string;
+    developedByTitle: string;
+    developedByDesc: string;
     licensesHeading: string;
   };
   onboarding: {
@@ -266,6 +269,7 @@ export const translations: Record<LanguageCode, Dictionary> = {
       langSwitch: 'EN',
       engineReady: 'yt-dlp جاهز',
       engineUpdating: 'جارٍ التحديث...',
+      developedBy: 'تطوير Youssif Ebrahim',
     },
     home: {
       heroTitle: 'الصق الرابط وخلّصنا',
@@ -474,7 +478,9 @@ export const translations: Record<LanguageCode, Dictionary> = {
       onboardingBtn: 'إعادة معالج البدء',
       aboutTitle: 'حول OurTube والتراخيص',
       aboutDesc:
-        'تطبيق مفتوح المصدر بترخيص MIT لتنزيل الوسائط واستخراج النصوص الجاهزة للذكاء الاصطناعي. يتحمل المستخدم مسؤولية احترام حقوق النشر وشروط المنصات.',
+        'تطبيق مفتوح المصدر بترخيص MIT من تطوير Youssif Ebrahim لتنزيل الوسائط واستخراج النصوص الجاهزة للذكاء الاصطناعي. يتحمل المستخدم مسؤولية احترام حقوق النشر وشروط المنصات.',
+      developedByTitle: 'المطوّر',
+      developedByDesc: 'Youssif Ebrahim · ترخيص MIT مفتوح المصدر',
       licensesHeading: 'الأدوات والمكونات المدمجة',
     },
     onboarding: {
@@ -527,6 +533,7 @@ export const translations: Record<LanguageCode, Dictionary> = {
       langSwitch: 'عربي',
       engineReady: 'yt-dlp ready',
       engineUpdating: 'Updating...',
+      developedBy: 'Developed by Youssif Ebrahim',
     },
     home: {
       heroTitle: 'Paste a link and go',
@@ -736,7 +743,9 @@ export const translations: Record<LanguageCode, Dictionary> = {
       onboardingBtn: 'Run setup wizard',
       aboutTitle: 'About OurTube & Third-Party Licenses',
       aboutDesc:
-        'Open-source MIT desktop downloader for media and AI-ready transcripts. Users are responsible for respecting copyright and platform terms.',
+        'Open-source MIT desktop & web downloader developed by Youssif Ebrahim for media and AI-ready transcripts. Users are responsible for respecting copyright and platform terms.',
+      developedByTitle: 'Developer',
+      developedByDesc: 'Youssif Ebrahim · Open-source MIT License',
       licensesHeading: 'Bundled & Sidecar Components',
     },
     onboarding: {

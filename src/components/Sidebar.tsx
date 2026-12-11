@@ -126,6 +126,19 @@ export function Sidebar({
             {ytdlpUpdating ? dict.sidebar.engineUpdating : dict.sidebar.engineReady}
           </span>
         </div>
+        <div
+          className="engine-status-text"
+          title={dict.sidebar.developedBy}
+          style={{
+            fontSize: 11,
+            color: 'var(--text-muted)',
+            paddingInline: 8,
+            lineHeight: 1.4,
+            unicodeBidi: 'plaintext',
+          }}
+        >
+          {dict.sidebar.developedBy || 'Developed by Youssif Ebrahim'}
+        </div>
       </div>
     </aside>
   );

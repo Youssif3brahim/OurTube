@@ -363,7 +363,7 @@ export function HomeScreen({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {recentDownloads.slice(0, 3).map((item) => (
           <div key={item.id} className="card card-interactive media-row">
-            <MediaThumb kind={item.mediaKind} />
+            <MediaThumb kind={item.mediaKind} thumbnailUrl={item.thumbnailUrl} />
             <div className="row-main">
               <div className="row-title">{item.title}</div>
               <div className="row-meta">{item.subtitle}</div>

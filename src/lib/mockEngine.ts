@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   audioFormat: 'mp3_320',
   namingTemplate: '{artist} - {title}',
   downloadFolder: 'D:\\Downloads\\OurTube',
-  cookiesBrowser: 'chrome',
+  cookiesBrowser: 'none',
   whisperModel: 'large-v3-turbo',
   whisperLanguage: 'auto',
   skipArabicAutoCaptions: false,

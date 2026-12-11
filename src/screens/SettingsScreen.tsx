@@ -361,6 +361,24 @@ export function SettingsScreen({
         </div>
       </div>
 
+      <footer
+        style={{
+          marginTop: 4,
+          paddingTop: 12,
+          borderTop: '1px solid var(--border-default)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 8,
+          fontSize: 12,
+          color: 'var(--text-muted)',
+        }}
+      >
+        <span>{dict.sidebar.developedBy}</span>
+        <span className="ltr-isolate">OurTube · MIT License · © 2026 Youssif Ebrahim</span>
+      </footer>
+
       <ModalDialog
         open={aboutOpen}
         onClose={() => setAboutOpen(false)}
@@ -379,12 +397,21 @@ export function SettingsScreen({
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           {dict.settings.aboutDesc}
         </p>
+        <div className="card" style={{ paddingBlock: 10, borderColor: 'var(--accent-border)' }}>
+          <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+            {dict.settings.developedByTitle}:{' '}
+            <span style={{ color: 'var(--accent)' }}>Youssif Ebrahim</span>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+            {dict.settings.developedByDesc}
+          </div>
+        </div>
         <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4 }}>
           {dict.settings.licensesHeading}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {[
-            ['OurTube', 'MIT License · Tauri 2 + React + Rust'],
+            ['OurTube', 'MIT License · Developed by Youssif Ebrahim · Tauri 2 + React + Web'],
             ['yt-dlp', 'The Unlicense · Self-updated in AppData'],
             ['FFmpeg', 'LGPL v2.1+ · Stream muxing, audio transcoding & ID3 tags'],
             ['whisper.cpp', 'MIT License · Local Arabic & English speech-to-text'],

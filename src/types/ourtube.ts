@@ -53,6 +53,7 @@ export interface MediaItem {
   url: string;
   mediaKind: 'video' | 'audio' | 'transcript';
   hasCaptions?: boolean;
+  thumbnailUrl?: string;
 }
 
 export interface ResolvedCollection {
@@ -119,6 +120,7 @@ export interface QueueItem {
   outputPath?: string;
   sourceUrl: string;
   transcriptId?: string;
+  thumbnailUrl?: string;
 }
 
 export interface LibraryEntry {
@@ -135,6 +137,7 @@ export interface LibraryEntry {
   sourceUrl: string;
   playlistName?: string;
   transcriptId?: string;
+  thumbnailUrl?: string;
 }
 
 export interface TranscriptSegment {

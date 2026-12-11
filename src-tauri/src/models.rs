@@ -235,7 +235,7 @@ impl Default for AppSettings {
             audio_format: "mp3_320".into(),
             naming_template: "{artist} - {title}".into(),
             download_folder: default_dir.to_string_lossy().into_owned(),
-            cookies_browser: "chrome".into(),
+            cookies_browser: "none".into(),
             whisper_model: "large-v3-turbo".into(),
             whisper_language: "auto".into(),
             skip_arabic_auto_captions: false,

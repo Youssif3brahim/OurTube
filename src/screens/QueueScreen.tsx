@@ -163,7 +163,7 @@ export function QueueScreen({
                 key={item.id}
                 className={`card card-interactive media-row ${isFailed ? 'card-warn' : ''}`}
               >
-                <MediaThumb kind={item.mediaKind} />
+                <MediaThumb kind={item.mediaKind} thumbnailUrl={item.thumbnailUrl} />
 
                 <div className="row-main">
                   <div className="row-title">{item.title}</div>
